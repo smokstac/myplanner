@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useApp } from '../state/store';
+import { ConfirmDialog } from './ConfirmDialog';
 import type { CalendarEvent } from '../types';
 import { colorHex } from '../lib/defaults';
 import { computeResize, type ResizeEdge } from '../lib/resize';
@@ -113,6 +114,7 @@ export function CalendarView({
 
   /** Live drag state; null when nothing is being dragged. */
   const [drag, setDrag] = useState<{ id: string; start: number; end: number } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<CalendarEvent | null>(null);
   const columnRefs = useRef(new Map<number, HTMLDivElement>());
 
   // Vertical space the hour grid actually gets, measured rather than assumed.
@@ -579,9 +581,9 @@ export function CalendarView({
                         isBlock
                           ? undefined
                           : () => {
-                              if (ev.source === 'local' && confirm(`Remove "${ev.title}"?`)) {
-                                deleteEvent(ev.id);
-                              }
+                              // Only entries this app owns; pulled Google
+                              // events are read-only.
+                              if (ev.source === 'local') setPendingDelete(ev);
                             }
                       }
                     >
@@ -619,6 +621,20 @@ export function CalendarView({
           })}
         </div>
       </div>
+
+      {pendingDelete && (
+        <ConfirmDialog
+          title="Remove this commitment?"
+          message={`"${pendingDelete.title}" will be removed from your calendar, and the planner will be free to book that time.`}
+          confirmLabel="Remove"
+          danger
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={() => {
+            deleteEvent(pendingDelete.id);
+            setPendingDelete(null);
+          }}
+        />
+      )}
     </div>
   );
 }

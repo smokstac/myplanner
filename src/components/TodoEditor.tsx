@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { useApp } from '../state/store';
 import type { Priority, Todo } from '../types';
+import { ConfirmDialog } from './ConfirmDialog';
 import { GOOGLE_COLORS } from '../lib/defaults';
 import { formatDay, formatDuration, formatTime, fromLocalInputValue, toLocalInputValue } from '../lib/time';
 
@@ -12,6 +13,7 @@ export function TodoEditor({ todoId, onClose }: { todoId: string; onClose(): voi
   const todo = todos.find((t) => t.id === todoId);
 
   const [draft, setDraft] = useState<Todo | undefined>(todo);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   useEffect(() => setDraft(todo), [todo?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const blocks = useMemo(
@@ -333,15 +335,7 @@ export function TodoEditor({ todoId, onClose }: { todoId: string; onClose(): voi
         </div>
 
         <div className="modal-foot">
-          <button
-            className="btn btn--danger"
-            onClick={() => {
-              if (confirm(`Delete "${todo.title}" and remove its calendar blocks?`)) {
-                deleteTodo(todoId);
-                onClose();
-              }
-            }}
-          >
+          <button className="btn btn--danger" onClick={() => setConfirmingDelete(true)}>
             Delete
           </button>
           <div style={{ flex: 1 }} />
@@ -353,6 +347,23 @@ export function TodoEditor({ todoId, onClose }: { todoId: string; onClose(): voi
           </button>
         </div>
       </div>
+
+      {confirmingDelete && (
+        <ConfirmDialog
+          title="Delete this todo?"
+          message={`"${todo.title}" and its ${blocks.length} calendar ${
+            blocks.length === 1 ? 'block' : 'blocks'
+          } will be removed. This cannot be undone.`}
+          confirmLabel="Delete"
+          danger
+          onCancel={() => setConfirmingDelete(false)}
+          onConfirm={() => {
+            setConfirmingDelete(false);
+            deleteTodo(todoId);
+            onClose();
+          }}
+        />
+      )}
     </div>
   );
 }

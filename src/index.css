@@ -195,6 +195,22 @@ textarea {
   color: var(--danger);
 }
 
+.btn--danger:hover:not(:disabled) {
+  border-color: var(--danger);
+}
+
+/* Confirming an irreversible action. */
+.btn--danger-solid {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+  font-weight: 550;
+}
+
+.btn--danger-solid:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
 .input,
 .select,
 .textarea {
@@ -676,6 +692,21 @@ textarea {
   padding: 40px 16px;
   overflow: auto;
   z-index: 50;
+}
+
+/* Sits above an editor that is already open. */
+.modal-backdrop--top {
+  z-index: 70;
+  align-items: center;
+}
+
+.modal--confirm {
+  max-width: 440px;
+}
+
+.modal--confirm .modal-body {
+  color: var(--text-dim);
+  line-height: 1.5;
 }
 
 .modal {
