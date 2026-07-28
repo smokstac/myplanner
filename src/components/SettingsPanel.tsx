@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useApp } from '../state/store';
+import { ConfirmDialog } from './ConfirmDialog';
 import type { DaySchedule, Settings } from '../types';
 import { exportAll, importAll } from '../lib/storage';
 
@@ -10,6 +11,7 @@ export function SettingsPanel({ onClose }: { onClose(): void }) {
   const { settings, updateSettings, google, replaceAll, resetAll } = useApp();
   const fileRef = useRef<HTMLInputElement>(null);
   const [importError, setImportError] = useState('');
+  const [confirmingReset, setConfirmingReset] = useState(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -400,15 +402,7 @@ export function SettingsPanel({ onClose }: { onClose(): void }) {
                 onChange={onFile}
               />
               <div style={{ flex: 1 }} />
-              <button
-                className="btn btn--sm btn--danger"
-                onClick={() => {
-                  if (confirm('Delete all local todos, events and settings? This cannot be undone.')) {
-                    resetAll();
-                    onClose();
-                  }
-                }}
-              >
+              <button className="btn btn--sm btn--danger" onClick={() => setConfirmingReset(true)}>
                 Reset everything
               </button>
             </div>
@@ -425,6 +419,21 @@ export function SettingsPanel({ onClose }: { onClose(): void }) {
           </button>
         </div>
       </div>
+
+      {confirmingReset && (
+        <ConfirmDialog
+          title="Reset everything?"
+          message="All local todos, calendar entries and settings will be deleted. Events already written to Google stay there. This cannot be undone."
+          confirmLabel="Delete everything"
+          danger
+          onCancel={() => setConfirmingReset(false)}
+          onConfirm={() => {
+            setConfirmingReset(false);
+            resetAll();
+            onClose();
+          }}
+        />
+      )}
     </div>
   );
 }

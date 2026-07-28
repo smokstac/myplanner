@@ -55,11 +55,30 @@ Drag any work block to move it — vertically to change the time, across columns
 to change the day. It snaps to your grid granularity, and a press without
 movement opens the todo instead.
 
-**Dropping a block locks it** (🔒). This is deliberate: a hand-placed block the
-planner was still free to move would be swept away by the very next replan. A
-locked block is held exactly where you put it, its time is withheld from every
-other todo, and the rest of that todo's work is planned *around* it. Release it
-with **Unlock**, in the todo's Scheduled blocks list.
+### Resizing a block
+
+Grab a block's top or bottom edge and drag to change how long it is. **The
+todo's estimate follows automatically**, so the calendar is a direct way to say
+"this is going to take longer than I thought" without opening anything.
+
+The estimate moves by the *delta*, not by the new block length. Stretching a
+60-minute block to 90 on a todo estimated at 240 makes it 270 — the time held by
+that todo's other blocks is untouched. After any resize, a todo's blocks still
+add up to its estimate.
+
+Everything downstream updates: the remaining time in the list, the plan for every
+other todo, and — once you sync — the event on Google.
+
+The bottom edge changes the end, the top edge changes the start. Blocks stay
+inside their own day and cannot be shrunk below your snap granularity. A block
+shrunk to the minimum keeps a smaller grip rather than losing it, so you can
+always drag it back out.
+
+**Moving or resizing a block locks it** (🔒). This is deliberate: a hand-placed
+block the planner was still free to move would be swept away by the very next
+replan. A locked block is held exactly where you put it, its time is withheld
+from every other todo, and the rest of that todo's work is planned *around* it.
+Release it with **Unlock**, in the todo's Scheduled blocks list.
 
 Locks travel with the event, so a block you dragged on your laptop stays put
 after syncing to your phone.
@@ -193,6 +212,8 @@ src/
     time.ts                interval arithmetic, local wall-clock helpers
     scheduler.ts           the planner — pure, and where the real logic lives
     scheduler.test.ts      23 tests covering the scheduling rules
+    resize.ts              edge-drag geometry and the estimate delta
+    resize.test.ts         16 tests covering snapping, clamping, and estimates
     syncPolicy.ts          when a background sync may run
     syncPolicy.test.ts     9 tests covering the polling rules
     storage.ts             localStorage persistence, export/import
@@ -210,8 +231,6 @@ the rules can be tested directly.
 
 ## Known limits
 
-- Blocks can be moved but not resized by dragging. Change the estimate on the
-  todo instead.
 - Background sync only runs while the app is open in a visible tab. There is no
   service worker, so nothing syncs when the tab is closed.
 - The planner treats every busy event as immovable. It will not propose moving
