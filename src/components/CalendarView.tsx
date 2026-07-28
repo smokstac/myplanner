@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useApp } from '../state/store';
 import type { CalendarEvent } from '../types';
@@ -19,8 +19,19 @@ import {
   type Interval,
 } from '../lib/time';
 
-const PX_PER_HOUR = 52;
 const GUTTER_PX = 52;
+
+/**
+ * Row height is derived from the space available rather than fixed, so the grid
+ * fills the window instead of leaving dead space below it.
+ *
+ * The floor keeps an unusually long day readable (it scrolls instead of
+ * squashing); the ceiling stops a short visible range — a single morning in Day
+ * view on a tall screen — from stretching into something absurd.
+ */
+const MIN_PX_PER_HOUR = 34;
+const MAX_PX_PER_HOUR = 150;
+const FALLBACK_PX_PER_HOUR = 52;
 
 /** Floor for a resized block, regardless of how fine the snap grid is. */
 const MIN_BLOCK_MINUTES = 5;
@@ -103,6 +114,28 @@ export function CalendarView({
   /** Live drag state; null when nothing is being dragged. */
   const [drag, setDrag] = useState<{ id: string; start: number; end: number } | null>(null);
   const columnRefs = useRef(new Map<number, HTMLDivElement>());
+
+  // Vertical space the hour grid actually gets, measured rather than assumed.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const headRef = useRef<HTMLDivElement>(null);
+  const [bodySpacePx, setBodySpacePx] = useState(0);
+
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current;
+    if (!scroll) return;
+
+    const measure = () => {
+      const head = headRef.current?.getBoundingClientRect().height ?? 0;
+      setBodySpacePx(Math.max(0, scroll.clientHeight - head));
+    };
+
+    measure();
+    // Re-measure on window resize and when the header grows (all-day events).
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroll);
+    if (headRef.current) observer.observe(headRef.current);
+    return () => observer.disconnect();
+  }, []);
 
   const todoById = useMemo(() => new Map(todos.map((t) => [t.id, t])), [todos]);
   const riskIds = useMemo(
@@ -192,7 +225,15 @@ export function CalendarView({
   }, [days, settings, timed]);
 
   const visibleHours = lastHour - firstHour;
-  const bodyHeight = visibleHours * PX_PER_HOUR;
+
+  /** Stretch the visible hours to fill the pane, within readable bounds. */
+  const pxPerHour = useMemo(() => {
+    if (bodySpacePx <= 0 || visibleHours <= 0) return FALLBACK_PX_PER_HOUR;
+    const fitted = bodySpacePx / visibleHours;
+    return Math.min(MAX_PX_PER_HOUR, Math.max(MIN_PX_PER_HOUR, fitted));
+  }, [bodySpacePx, visibleHours]);
+
+  const bodyHeight = visibleHours * pxPerHour;
   const lanes = useMemo(() => assignLanes(displayed), [displayed]);
 
   /**
@@ -236,7 +277,7 @@ export function CalendarView({
         // Shift by whole local days so the wall-clock time survives a DST edge.
         const dayDelta = Math.round((targetDay - originDay) / DAY);
         const base = dayDelta === 0 ? originStart : addLocalDays(originStart, dayDelta);
-        const minuteDelta = ((me.clientY - startY) / PX_PER_HOUR) * 60;
+        const minuteDelta = ((me.clientY - startY) / pxPerHour) * 60;
 
         const next = snapNearest(base + minuteDelta * MINUTE, granularity);
         latest = { start: next, end: next + durationMs };
@@ -260,7 +301,7 @@ export function CalendarView({
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onUp);
     },
-    [settings.granularityMinutes, moveBlock, onOpenTodo],
+    [settings.granularityMinutes, moveBlock, onOpenTodo, pxPerHour],
   );
 
   /**
@@ -294,7 +335,7 @@ export function CalendarView({
         if (!moved && Math.abs(me.clientY - startY) < 3) return;
         moved = true;
 
-        const deltaMinutes = ((me.clientY - startY) / PX_PER_HOUR) * 60;
+        const deltaMinutes = ((me.clientY - startY) / pxPerHour) * 60;
         const anchor = edge === 'end' ? origEnd : origStart;
 
         const next = computeResize({
@@ -330,13 +371,13 @@ export function CalendarView({
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onUp);
     },
-    [settings.granularityMinutes, resizeBlock],
+    [settings.granularityMinutes, resizeBlock, pxPerHour],
   );
 
   const columns = `${GUTTER_PX}px repeat(${dayCount}, minmax(0, 1fr))`;
 
   function offsetPx(ms: number, dayStart: number): number {
-    return ((ms - dayStart) / HOUR - firstHour) * PX_PER_HOUR;
+    return ((ms - dayStart) / HOUR - firstHour) * pxPerHour;
   }
 
   return (
@@ -378,9 +419,13 @@ export function CalendarView({
         </select>
       </div>
 
-      <div className="cal-scroll">
+      <div className="cal-scroll" ref={scrollRef}>
         <div className="cal-grid" style={{ gridTemplateColumns: columns }}>
-          <div className="cal-headrow" style={{ gridTemplateColumns: columns, gridColumn: '1 / -1' }}>
+          <div
+            className="cal-headrow"
+            ref={headRef}
+            style={{ gridTemplateColumns: columns, gridColumn: '1 / -1' }}
+          >
             <div />
             {days.map((day) => {
               const isToday = startOfLocalDay(now) === day;
@@ -413,7 +458,7 @@ export function CalendarView({
               <div
                 key={h}
                 className="cal-hourlabel"
-                style={{ top: (h - firstHour) * PX_PER_HOUR }}
+                style={{ top: (h - firstHour) * pxPerHour }}
               >
                 {h === 24 ? '' : new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric' })}
               </div>
@@ -452,13 +497,13 @@ export function CalendarView({
                     className="cal-offhours"
                     style={{
                       top: offsetPx(o.start, dayStart),
-                      height: (o.end - o.start) / HOUR * PX_PER_HOUR,
+                      height: ((o.end - o.start) / HOUR) * pxPerHour,
                     }}
                   />
                 ))}
 
                 {Array.from({ length: visibleHours + 1 }, (_, i) => i).map((i) => (
-                  <div key={i} className="cal-hourline" style={{ top: i * PX_PER_HOUR }} />
+                  <div key={i} className="cal-hourline" style={{ top: i * pxPerHour }} />
                 ))}
 
                 {now >= visible.start && now <= visible.end && (
@@ -489,7 +534,7 @@ export function CalendarView({
                     .filter(Boolean)
                     .join(' ');
 
-                  const heightPx = Math.max(16, ((e - s) / HOUR) * PX_PER_HOUR - 2);
+                  const heightPx = Math.max(16, ((e - s) / HOUR) * pxPerHour - 2);
                   // Grips only make sense on a block whose real edges are on
                   // screen; a block clipped by the visible range is not one.
                   const wholeBlockVisible =
