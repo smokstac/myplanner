@@ -6,14 +6,15 @@
  * older saved blob still boots after new fields are added.
  */
 
-import type { CalendarEvent, Settings, Todo } from '../types';
-import { DEFAULT_SETTINGS } from './defaults';
+import type { CalendarEvent, Settings, Todo, UiPrefs } from '../types';
+import { DEFAULT_SETTINGS, DEFAULT_UI_PREFS } from './defaults';
 
 const KEYS = {
   todos: 'timeblock.todos.v1',
   events: 'timeblock.events.v1',
   settings: 'timeblock.settings.v1',
   googleSync: 'timeblock.googleSync.v1',
+  ui: 'timeblock.ui.v1',
 } as const;
 
 function read<T>(key: string, fallback: T): T {
@@ -68,6 +69,20 @@ export function loadSettings(): Settings {
 
 export function saveSettings(settings: Settings): void {
   write(KEYS.settings, settings);
+}
+
+export function loadUiPrefs(): UiPrefs {
+  const saved = read<Partial<UiPrefs>>(KEYS.ui, {});
+  const merged = { ...DEFAULT_UI_PREFS, ...saved };
+  return {
+    ...merged,
+    // Guard against a hand-edited or stale value the calendar cannot render.
+    dayCount: [1, 3, 7].includes(merged.dayCount) ? merged.dayCount : DEFAULT_UI_PREFS.dayCount,
+  };
+}
+
+export function saveUiPrefs(prefs: UiPrefs): void {
+  write(KEYS.ui, prefs);
 }
 
 export interface GoogleSyncState {

@@ -107,10 +107,12 @@ export function CalendarView({
   onOpenTodo(todoId: string): void;
   onAddBusy(): void;
 }) {
-  const { events, todos, settings, planResult, now, deleteEvent, moveBlock, resizeBlock } =
+  const { events, todos, settings, planResult, now, deleteEvent, moveBlock, resizeBlock, ui, updateUi } =
     useApp();
+  // The anchor deliberately stays ephemeral: opening the app should land on
+  // today, not wherever you had scrolled to last time.
   const [anchor, setAnchor] = useState(() => startOfLocalDay(Date.now()));
-  const [dayCount, setDayCount] = useState(7);
+  const dayCount = ui.dayCount;
 
   /** Live drag state; null when nothing is being dragged. */
   const [drag, setDrag] = useState<{ id: string; start: number; end: number } | null>(null);
@@ -413,7 +415,7 @@ export function CalendarView({
           className="select"
           style={{ width: 110 }}
           value={dayCount}
-          onChange={(e) => setDayCount(Number(e.target.value))}
+          onChange={(e) => updateUi({ dayCount: Number(e.target.value) })}
         >
           <option value={1}>Day</option>
           <option value={3}>3 days</option>

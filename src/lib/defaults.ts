@@ -1,4 +1,10 @@
-import type { Settings, Todo } from '../types';
+import type { Settings, Todo, UiPrefs } from '../types';
+
+export const DEFAULT_UI_PREFS: UiPrefs = {
+  autoPlan: true,
+  dayCount: 7,
+  todoFilter: 'open',
+};
 
 export function newId(prefix = 'id'): string {
   const rand =

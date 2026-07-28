@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 
-import type { CalendarEvent, PlanResult, Settings, Todo } from '../types';
+import type { CalendarEvent, PlanResult, Settings, Todo, UiPrefs } from '../types';
 import { makeTodo, newId } from '../lib/defaults';
 import { estimateAfterResize } from '../lib/resize';
 import { isFixedBlock, plan as runPlanner } from '../lib/scheduler';
@@ -52,6 +52,10 @@ interface AppContextValue {
   autoPlan: boolean;
   setAutoPlan(value: boolean): void;
 
+  /** Persisted view preferences. */
+  ui: UiPrefs;
+  updateUi(patch: Partial<UiPrefs>): void;
+
   google: {
     connected: boolean;
     email?: string;
@@ -83,7 +87,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [googleSync, setGoogleSync] = useState(() => storage.loadGoogleSync());
   const [calendars, setCalendars] = useState<CalendarRef[]>([]);
   const [googleBusy, setGoogleBusy] = useState(false);
-  const [autoPlan, setAutoPlan] = useState(true);
+  const [ui, setUi] = useState<UiPrefs>(() => storage.loadUiPrefs());
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   /** Bumped when the calendar changes for a reason other than replanning. */
@@ -115,6 +119,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => storage.saveEvents(events), [events]);
   useEffect(() => storage.saveSettings(settings), [settings]);
   useEffect(() => storage.saveGoogleSync(googleSync), [googleSync]);
+  useEffect(() => storage.saveUiPrefs(ui), [ui]);
+
+  const updateUi = useCallback(
+    (patch: Partial<UiPrefs>) => setUi((prev) => ({ ...prev, ...patch })),
+    [],
+  );
+
+  const autoPlan = ui.autoPlan;
+  const setAutoPlan = useCallback(
+    (value: boolean) => updateUi({ autoPlan: value }),
+    [updateUi],
+  );
 
   const toast = useCallback((kind: Toast['kind'], message: string) => {
     const entry = { id: newId('toast'), kind, message };
@@ -378,6 +394,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setTodos([]);
     setEvents([]);
     setSettings(storage.loadSettings());
+    setUi(storage.loadUiPrefs());
     setGoogleSync({ connected: false });
   }, []);
 
@@ -571,6 +588,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     replan,
     autoPlan,
     setAutoPlan,
+    ui,
+    updateUi,
     google: {
       connected: googleSync.connected,
       email: googleSync.email,
