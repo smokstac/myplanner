@@ -1,0 +1,455 @@
+import { useCallback, useMemo, useRef, useState } from 'react';
+
+import { useApp } from '../state/store';
+import type { CalendarEvent } from '../types';
+import { colorHex } from '../lib/defaults';
+import { buildWorkingWindows } from '../lib/scheduler';
+import {
+  addLocalDays,
+  DAY,
+  endOfLocalDay,
+  formatDuration,
+  formatTime,
+  HOUR,
+  MINUTE,
+  snapNearest,
+  startOfLocalDay,
+  subtract,
+  type Interval,
+} from '../lib/time';
+
+const PX_PER_HOUR = 52;
+const GUTTER_PX = 52;
+
+/** Assign overlapping events to side-by-side lanes so nothing is hidden. */
+function assignLanes(events: CalendarEvent[]): Map<string, { lane: number; lanes: number }> {
+  const sorted = [...events].sort(
+    (a, b) => new Date(a.start).getTime() - new Date(b.start).getTime(),
+  );
+  const out = new Map<string, { lane: number; lanes: number }>();
+
+  let cluster: CalendarEvent[] = [];
+  let clusterEnd = -Infinity;
+
+  const flush = () => {
+    if (!cluster.length) return;
+    const laneEnds: number[] = [];
+    const assignment: Array<[string, number]> = [];
+
+    for (const ev of cluster) {
+      const start = new Date(ev.start).getTime();
+      const end = new Date(ev.end).getTime();
+      let lane = laneEnds.findIndex((e) => e <= start);
+      if (lane === -1) {
+        lane = laneEnds.length;
+        laneEnds.push(end);
+      } else {
+        laneEnds[lane] = end;
+      }
+      assignment.push([ev.id, lane]);
+    }
+
+    for (const [id, lane] of assignment) out.set(id, { lane, lanes: laneEnds.length });
+    cluster = [];
+    clusterEnd = -Infinity;
+  };
+
+  for (const ev of sorted) {
+    const start = new Date(ev.start).getTime();
+    if (start >= clusterEnd) flush();
+    cluster.push(ev);
+    clusterEnd = Math.max(clusterEnd, new Date(ev.end).getTime());
+  }
+  flush();
+
+  return out;
+}
+
+export function CalendarView({
+  onOpenTodo,
+  onAddBusy,
+}: {
+  onOpenTodo(todoId: string): void;
+  onAddBusy(): void;
+}) {
+  const { events, todos, settings, planResult, now, deleteEvent, moveBlock } = useApp();
+  const [anchor, setAnchor] = useState(() => startOfLocalDay(Date.now()));
+  const [dayCount, setDayCount] = useState(7);
+
+  /** Live drag state; null when nothing is being dragged. */
+  const [drag, setDrag] = useState<{ id: string; start: number; end: number } | null>(null);
+  const columnRefs = useRef(new Map<number, HTMLDivElement>());
+
+  const todoById = useMemo(() => new Map(todos.map((t) => [t.id, t])), [todos]);
+  const riskIds = useMemo(
+    () => new Set(planResult.atRisk.map((r) => r.todoId)),
+    [planResult.atRisk],
+  );
+
+  const days = useMemo(
+    () => Array.from({ length: dayCount }, (_, i) => addLocalDays(anchor, i)),
+    [anchor, dayCount],
+  );
+
+  const rangeStart = days[0];
+  const rangeEnd = endOfLocalDay(days[days.length - 1]);
+
+  const timed = useMemo(
+    () =>
+      events.filter((e) => {
+        if (e.allDay) return false;
+        const s = new Date(e.start).getTime();
+        const en = new Date(e.end).getTime();
+        return en > rangeStart && s < rangeEnd;
+      }),
+    [events, rangeStart, rangeEnd],
+  );
+
+  /** `timed`, with the in-flight drag applied so the block follows the cursor. */
+  const displayed = useMemo(() => {
+    if (!drag) return timed;
+    return timed.map((e) =>
+      e.id === drag.id
+        ? {
+            ...e,
+            start: new Date(drag.start).toISOString(),
+            end: new Date(drag.end).toISOString(),
+          }
+        : e,
+    );
+  }, [timed, drag]);
+
+  /** Work blocks sitting on top of something else — usually a manual drop. */
+  const conflicting = useMemo(() => {
+    const out = new Set<string>();
+    for (const block of displayed) {
+      if (!block.todoId) continue;
+      const bs = new Date(block.start).getTime();
+      const be = new Date(block.end).getTime();
+      const clash = displayed.some((other) => {
+        if (other.id === block.id || !other.busy) return false;
+        return bs < new Date(other.end).getTime() && new Date(other.start).getTime() < be;
+      });
+      if (clash) out.add(block.id);
+    }
+    return out;
+  }, [displayed]);
+
+  const allDay = useMemo(
+    () =>
+      events.filter((e) => {
+        if (!e.allDay) return false;
+        const s = new Date(e.start).getTime();
+        const en = new Date(e.end).getTime();
+        return en > rangeStart && s < rangeEnd;
+      }),
+    [events, rangeStart, rangeEnd],
+  );
+
+  // Show the working day plus whatever spills outside it, so nothing scrolls
+  // out of existence.
+  const [firstHour, lastHour] = useMemo(() => {
+    let lo = 24;
+    let hi = 0;
+    for (const day of days) {
+      for (const w of buildWorkingWindows(settings, day, endOfLocalDay(day))) {
+        lo = Math.min(lo, (w.start - startOfLocalDay(w.start)) / HOUR);
+        hi = Math.max(hi, (w.end - startOfLocalDay(w.start)) / HOUR);
+      }
+    }
+    for (const ev of timed) {
+      const s = new Date(ev.start).getTime();
+      const e = new Date(ev.end).getTime();
+      lo = Math.min(lo, (s - startOfLocalDay(s)) / HOUR);
+      hi = Math.max(hi, Math.min(24, (e - startOfLocalDay(s)) / HOUR));
+    }
+    if (lo >= hi) return [8, 18];
+    return [Math.max(0, Math.floor(lo) - 1), Math.min(24, Math.ceil(hi) + 1)];
+  }, [days, settings, timed]);
+
+  const visibleHours = lastHour - firstHour;
+  const bodyHeight = visibleHours * PX_PER_HOUR;
+  const lanes = useMemo(() => assignLanes(displayed), [displayed]);
+
+  /**
+   * Drag a work block to a new slot.
+   *
+   * Vertical movement changes the time, horizontal movement changes the day
+   * (resolved by hit-testing the column elements, so it works regardless of how
+   * wide the columns render). A press that never moves is treated as a click and
+   * opens the todo instead.
+   */
+  const startDrag = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>, ev: CalendarEvent) => {
+      if (!ev.todoId || e.button !== 0) return;
+      e.preventDefault();
+
+      const originStart = new Date(ev.start).getTime();
+      const durationMs = new Date(ev.end).getTime() - originStart;
+      const originDay = startOfLocalDay(originStart);
+      const granularity = Math.max(1, settings.granularityMinutes);
+      const startX = e.clientX;
+      const startY = e.clientY;
+
+      let moved = false;
+      let latest = { start: originStart, end: originStart + durationMs };
+
+      const dayUnderCursor = (clientX: number): number => {
+        for (const [day, el] of columnRefs.current) {
+          const rect = el.getBoundingClientRect();
+          if (clientX >= rect.left && clientX <= rect.right) return day;
+        }
+        return originDay;
+      };
+
+      const onMove = (me: PointerEvent) => {
+        if (!moved && Math.abs(me.clientY - startY) < 4 && Math.abs(me.clientX - startX) < 4) {
+          return;
+        }
+        moved = true;
+
+        const targetDay = dayUnderCursor(me.clientX);
+        // Shift by whole local days so the wall-clock time survives a DST edge.
+        const dayDelta = Math.round((targetDay - originDay) / DAY);
+        const base = dayDelta === 0 ? originStart : addLocalDays(originStart, dayDelta);
+        const minuteDelta = ((me.clientY - startY) / PX_PER_HOUR) * 60;
+
+        const next = snapNearest(base + minuteDelta * MINUTE, granularity);
+        latest = { start: next, end: next + durationMs };
+        setDrag({ id: ev.id, start: latest.start, end: latest.end });
+      };
+
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        setDrag(null);
+
+        if (moved) {
+          moveBlock(ev.id, new Date(latest.start).toISOString(), new Date(latest.end).toISOString());
+        } else {
+          onOpenTodo(ev.todoId!);
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [settings.granularityMinutes, moveBlock, onOpenTodo],
+  );
+
+  const columns = `${GUTTER_PX}px repeat(${dayCount}, minmax(0, 1fr))`;
+
+  function offsetPx(ms: number, dayStart: number): number {
+    return ((ms - dayStart) / HOUR - firstHour) * PX_PER_HOUR;
+  }
+
+  return (
+    <div className="cal">
+      <div className="cal-toolbar">
+        <button className="btn btn--sm" onClick={() => setAnchor(startOfLocalDay(Date.now()))}>
+          Today
+        </button>
+        <button
+          className="btn btn--sm"
+          aria-label="Previous"
+          onClick={() => setAnchor((a) => addLocalDays(a, -dayCount))}
+        >
+          ←
+        </button>
+        <button
+          className="btn btn--sm"
+          aria-label="Next"
+          onClick={() => setAnchor((a) => addLocalDays(a, dayCount))}
+        >
+          →
+        </button>
+        <span style={{ color: 'var(--text-dim)', fontSize: 13 }}>
+          {new Date(rangeStart).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
+        </span>
+        <div className="spacer" style={{ flex: 1 }} />
+        <button className="btn btn--sm" onClick={onAddBusy}>
+          + Busy time
+        </button>
+        <select
+          className="select"
+          style={{ width: 110 }}
+          value={dayCount}
+          onChange={(e) => setDayCount(Number(e.target.value))}
+        >
+          <option value={1}>Day</option>
+          <option value={3}>3 days</option>
+          <option value={7}>Week</option>
+        </select>
+      </div>
+
+      <div className="cal-scroll">
+        <div className="cal-grid" style={{ gridTemplateColumns: columns }}>
+          <div className="cal-headrow" style={{ gridTemplateColumns: columns, gridColumn: '1 / -1' }}>
+            <div />
+            {days.map((day) => {
+              const isToday = startOfLocalDay(now) === day;
+              const dayAllDay = allDay.filter((e) => {
+                const s = new Date(e.start).getTime();
+                const en = new Date(e.end).getTime();
+                return en > day && s < endOfLocalDay(day);
+              });
+              return (
+                <div key={day} className={`cal-dayhead${isToday ? ' cal-dayhead--today' : ''}`}>
+                  <div>{new Date(day).toLocaleDateString(undefined, { weekday: 'short' })}</div>
+                  <div className="cal-dayhead-sub">
+                    {new Date(day).toLocaleDateString(undefined, {
+                      month: 'numeric',
+                      day: 'numeric',
+                    })}
+                  </div>
+                  {dayAllDay.map((e) => (
+                    <div key={e.id} className="cal-allday" title={e.title}>
+                      {e.title}
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="cal-gutter" style={{ height: bodyHeight }}>
+            {Array.from({ length: visibleHours + 1 }, (_, i) => firstHour + i).map((h) => (
+              <div
+                key={h}
+                className="cal-hourlabel"
+                style={{ top: (h - firstHour) * PX_PER_HOUR }}
+              >
+                {h === 24 ? '' : new Date(2000, 0, 1, h).toLocaleTimeString(undefined, { hour: 'numeric' })}
+              </div>
+            ))}
+          </div>
+
+          {days.map((day) => {
+            const dayStart = day;
+            const dayEnd = endOfLocalDay(day);
+            const visible: Interval = {
+              start: dayStart + firstHour * HOUR,
+              end: dayStart + lastHour * HOUR,
+            };
+            const working = buildWorkingWindows(settings, dayStart, dayEnd);
+            const offHours = subtract([visible], working);
+
+            const dayEvents = displayed.filter((e) => {
+              const s = new Date(e.start).getTime();
+              const en = new Date(e.end).getTime();
+              return en > dayStart && s < dayEnd;
+            });
+
+            return (
+              <div
+                key={day}
+                ref={(el) => {
+                  if (el) columnRefs.current.set(day, el);
+                  else columnRefs.current.delete(day);
+                }}
+                className="cal-col"
+                style={{ height: bodyHeight }}
+              >
+                {offHours.map((o, i) => (
+                  <div
+                    key={i}
+                    className="cal-offhours"
+                    style={{
+                      top: offsetPx(o.start, dayStart),
+                      height: (o.end - o.start) / HOUR * PX_PER_HOUR,
+                    }}
+                  />
+                ))}
+
+                {Array.from({ length: visibleHours + 1 }, (_, i) => i).map((i) => (
+                  <div key={i} className="cal-hourline" style={{ top: i * PX_PER_HOUR }} />
+                ))}
+
+                {now >= visible.start && now <= visible.end && (
+                  <div className="cal-now" style={{ top: offsetPx(now, dayStart) }} />
+                )}
+
+                {dayEvents.map((ev) => {
+                  const s = Math.max(new Date(ev.start).getTime(), visible.start);
+                  const e = Math.min(new Date(ev.end).getTime(), visible.end);
+                  if (e <= s) return null;
+
+                  const { lane = 0, lanes: laneCount = 1 } = lanes.get(ev.id) ?? {};
+                  const width = 100 / laneCount;
+                  const todo = ev.todoId ? todoById.get(ev.todoId) : undefined;
+                  const isBlock = Boolean(todo);
+                  const tint = isBlock ? colorHex(todo!.colorId) : undefined;
+                  const minutes = Math.round((new Date(ev.end).getTime() - new Date(ev.start).getTime()) / MINUTE);
+
+                  const isLocked = Boolean(todo && (ev.locked || todo.pinned));
+
+                  const className = [
+                    'cal-event',
+                    isBlock ? 'cal-event--block' : ev.busy ? 'cal-event--external' : 'cal-event--free',
+                    todo && riskIds.has(todo.id) ? 'cal-event--risk' : '',
+                    conflicting.has(ev.id) ? 'cal-event--conflict' : '',
+                    drag?.id === ev.id ? 'cal-event--dragging' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ');
+
+                  return (
+                    <div
+                      key={ev.id}
+                      className={className}
+                      style={{
+                        top: offsetPx(s, dayStart),
+                        height: Math.max(16, ((e - s) / HOUR) * PX_PER_HOUR - 2),
+                        left: `calc(${lane * width}% + 2px)`,
+                        width: `calc(${width}% - 4px)`,
+                        ...(tint
+                          ? {
+                              background: `color-mix(in srgb, ${tint} 24%, var(--bg-elev))`,
+                              borderColor: tint,
+                              color: 'var(--text)',
+                            }
+                          : {}),
+                      }}
+                      title={
+                        isBlock
+                          ? `${ev.title} · ${formatTime(new Date(ev.start).getTime())}–${formatTime(
+                              new Date(ev.end).getTime(),
+                            )} (${formatDuration(minutes)})\nDrag to reschedule · click to edit${
+                              isLocked ? '\nHeld in place — unlock it from the todo' : ''
+                            }`
+                          : `${ev.title} · ${formatTime(
+                              new Date(ev.start).getTime(),
+                            )}–${formatTime(new Date(ev.end).getTime())} (${formatDuration(minutes)})`
+                      }
+                      onPointerDown={isBlock ? (pe) => startDrag(pe, ev) : undefined}
+                      onClick={
+                        isBlock
+                          ? undefined
+                          : () => {
+                              if (ev.source === 'local' && confirm(`Remove "${ev.title}"?`)) {
+                                deleteEvent(ev.id);
+                              }
+                            }
+                      }
+                    >
+                      <div className="cal-event-title">
+                        {isLocked && <span title="Held in place">🔒 </span>}
+                        {ev.title}
+                        {ev.chunkCount && ev.chunkCount > 1 ? ` (${ev.chunkIndex}/${ev.chunkCount})` : ''}
+                      </div>
+                      <div className="cal-event-sub">
+                        {formatTime(new Date(ev.start).getTime())} · {formatDuration(minutes)}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
