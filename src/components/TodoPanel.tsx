@@ -1,20 +1,18 @@
 import { useMemo, useState } from 'react';
 
 import { useApp } from '../state/store';
-import type { Todo } from '../types';
+import type { Todo, TodoFilter } from '../types';
 import { colorHex } from '../lib/defaults';
 import { remainingMinutes } from '../lib/scheduler';
 import { formatDay, formatDuration, formatTime, fromLocalInputValue, MINUTE } from '../lib/time';
 
-type Filter = 'open' | 'done' | 'all';
-
 export function TodoPanel({ onOpenTodo }: { onOpenTodo(todoId: string): void }) {
-  const { todos, events, planResult, createTodo, setTodoStatus, settings } = useApp();
+  const { todos, events, planResult, createTodo, setTodoStatus, settings, ui, updateUi } = useApp();
 
   const [title, setTitle] = useState('');
   const [estimate, setEstimate] = useState(String(settings.defaultEstimateMinutes));
   const [due, setDue] = useState('');
-  const [filter, setFilter] = useState<Filter>('open');
+  const filter = ui.todoFilter;
 
   const unplacedById = useMemo(
     () => new Map(planResult.unplaced.map((u) => [u.todoId, u])),
@@ -121,7 +119,7 @@ export function TodoPanel({ onOpenTodo }: { onOpenTodo(todoId: string): void }) 
           className="select"
           style={{ width: 100 }}
           value={filter}
-          onChange={(e) => setFilter(e.target.value as Filter)}
+          onChange={(e) => updateUi({ todoFilter: e.target.value as TodoFilter })}
           aria-label="Filter todos"
         >
           <option value="open">Open</option>

@@ -117,6 +117,32 @@ placed and how much time is missing — it never quietly drops work.
 
 ---
 
+## What gets stored, and where
+
+Everything lives in this browser's `localStorage`, under four keys:
+
+| Key | Holds |
+| --- | --- |
+| `timeblock.todos.v1` | Your todos and all their scheduling metadata |
+| `timeblock.events.v1` | Work blocks, manual commitments, pulled Google events |
+| `timeblock.settings.v1` | Working hours, planner options, **Google client ID**, target calendar, sync interval |
+| `timeblock.ui.v1` | Auto-plan toggle, calendar view (Day/3/Week), todo filter |
+
+So the Google client ID is entered once and kept — it is not something you
+re-paste each session.
+
+Two things are deliberately **not** stored:
+
+- **The Google access token.** It is held in memory only, so nothing long-lived
+  sits in web storage. On reload the app asks Google for a fresh one silently;
+  you only see a prompt if your consent has actually lapsed.
+- **Which week you were looking at.** Opening the app lands on today, rather
+  than wherever you had scrolled to.
+
+`localStorage` is per-browser and per-origin. A different browser, or a
+different port, starts empty — use **Settings → Export backup** to move between
+them.
+
 ## Connecting Google Calendar
 
 Google requires an OAuth client that belongs to *you*, so there is a one-time

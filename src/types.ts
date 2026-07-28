@@ -118,6 +118,21 @@ export interface DaySchedule {
 
 export type SortStrategy = 'deadline' | 'priority' | 'manual';
 
+export type TodoFilter = 'open' | 'done' | 'all';
+
+/**
+ * View preferences. Separate from `Settings` because these describe how you are
+ * looking at your plan, not how it gets built — changing them never re-plans.
+ */
+export interface UiPrefs {
+  /** Re-plan automatically whenever todos or settings change. */
+  autoPlan: boolean;
+  /** Days shown in the calendar: 1, 3, or 7. */
+  dayCount: number;
+  /** Which todos the list shows. */
+  todoFilter: TodoFilter;
+}
+
 export interface Settings {
   /** Indexed by JS day-of-week, 0 = Sunday. */
   week: Record<number, DaySchedule>;
