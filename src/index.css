@@ -523,6 +523,51 @@ textarea {
   touch-action: none;
 }
 
+/* Edge grips for resizing a block. */
+.cal-grip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 7px;
+  cursor: ns-resize;
+  touch-action: none;
+  z-index: 3;
+}
+
+.cal-grip--top {
+  top: 0;
+}
+
+.cal-grip--bottom {
+  bottom: 0;
+}
+
+/* A subtle bar on hover, so the grip is discoverable without adding clutter. */
+.cal-grip::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 22px;
+  height: 3px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.cal-grip--top::after {
+  top: 1px;
+}
+
+.cal-grip--bottom::after {
+  bottom: 1px;
+}
+
+.cal-event:hover .cal-grip::after {
+  opacity: 0.55;
+}
+
 .cal-event--dragging {
   cursor: grabbing;
   z-index: 10;

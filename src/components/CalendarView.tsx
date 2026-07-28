@@ -3,6 +3,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { useApp } from '../state/store';
 import type { CalendarEvent } from '../types';
 import { colorHex } from '../lib/defaults';
+import { computeResize, type ResizeEdge } from '../lib/resize';
 import { buildWorkingWindows } from '../lib/scheduler';
 import {
   addLocalDays,
@@ -20,6 +21,28 @@ import {
 
 const PX_PER_HOUR = 52;
 const GUTTER_PX = 52;
+
+/** Floor for a resized block, regardless of how fine the snap grid is. */
+const MIN_BLOCK_MINUTES = 5;
+
+/**
+ * A short block has no room for two grips plus a draggable middle, so below
+ * this height it gets only the bottom one.
+ */
+const BOTH_GRIPS_MIN_PX = 44;
+
+const GRIP_PX = 7;
+
+/**
+ * Grip height for a block of `heightPx`.
+ *
+ * The bottom grip is never dropped entirely: a block shrunk to the minimum is
+ * only ~13px tall, and taking its grip away would leave no way to drag it back
+ * out again. It shrinks instead, always leaving some body free for moving.
+ */
+function gripHeight(heightPx: number): number {
+  return Math.max(3, Math.min(GRIP_PX, Math.floor(heightPx / 3)));
+}
 
 /** Assign overlapping events to side-by-side lanes so nothing is hidden. */
 function assignLanes(events: CalendarEvent[]): Map<string, { lane: number; lanes: number }> {
@@ -72,7 +95,8 @@ export function CalendarView({
   onOpenTodo(todoId: string): void;
   onAddBusy(): void;
 }) {
-  const { events, todos, settings, planResult, now, deleteEvent, moveBlock } = useApp();
+  const { events, todos, settings, planResult, now, deleteEvent, moveBlock, resizeBlock } =
+    useApp();
   const [anchor, setAnchor] = useState(() => startOfLocalDay(Date.now()));
   const [dayCount, setDayCount] = useState(7);
 
@@ -239,6 +263,76 @@ export function CalendarView({
     [settings.granularityMinutes, moveBlock, onOpenTodo],
   );
 
+  /**
+   * Drag a block's top or bottom edge to change how long it is. The todo's
+   * estimate follows, so the calendar stays the single place you express how
+   * much work something takes.
+   */
+  const startResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>, ev: CalendarEvent, edge: ResizeEdge) => {
+      if (!ev.todoId || e.button !== 0) return;
+      e.preventDefault();
+      // Without this the parent's move-drag would start too.
+      e.stopPropagation();
+
+      const origStart = new Date(ev.start).getTime();
+      const origEnd = new Date(ev.end).getTime();
+      const granularity = Math.max(1, settings.granularityMinutes);
+      const startY = e.clientY;
+
+      // Keep a resized block inside its own day; spanning midnight would render
+      // as a fragment and is never what the gesture meant.
+      const bounds = {
+        min: startOfLocalDay(origStart),
+        max: endOfLocalDay(origStart),
+      };
+
+      let moved = false;
+      let latest = { start: origStart, end: origEnd };
+
+      const onMove = (me: PointerEvent) => {
+        if (!moved && Math.abs(me.clientY - startY) < 3) return;
+        moved = true;
+
+        const deltaMinutes = ((me.clientY - startY) / PX_PER_HOUR) * 60;
+        const anchor = edge === 'end' ? origEnd : origStart;
+
+        const next = computeResize({
+          start: origStart,
+          end: origEnd,
+          edge,
+          pointerMs: anchor + deltaMinutes * MINUTE,
+          granularityMinutes: granularity,
+          minMinutes: Math.max(MIN_BLOCK_MINUTES, granularity),
+          bounds,
+        });
+
+        latest = { start: next.start, end: next.end };
+        setDrag({ id: ev.id, start: next.start, end: next.end });
+      };
+
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        setDrag(null);
+
+        if (moved && (latest.start !== origStart || latest.end !== origEnd)) {
+          resizeBlock(
+            ev.id,
+            new Date(latest.start).toISOString(),
+            new Date(latest.end).toISOString(),
+          );
+        }
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    },
+    [settings.granularityMinutes, resizeBlock],
+  );
+
   const columns = `${GUTTER_PX}px repeat(${dayCount}, minmax(0, 1fr))`;
 
   function offsetPx(ms: number, dayStart: number): number {
@@ -395,13 +489,23 @@ export function CalendarView({
                     .filter(Boolean)
                     .join(' ');
 
+                  const heightPx = Math.max(16, ((e - s) / HOUR) * PX_PER_HOUR - 2);
+                  // Grips only make sense on a block whose real edges are on
+                  // screen; a block clipped by the visible range is not one.
+                  const wholeBlockVisible =
+                    new Date(ev.start).getTime() >= visible.start &&
+                    new Date(ev.end).getTime() <= visible.end;
+                  const showGrips = isBlock && wholeBlockVisible;
+                  const showTopGrip = showGrips && heightPx >= BOTH_GRIPS_MIN_PX;
+                  const gripPx = gripHeight(heightPx);
+
                   return (
                     <div
                       key={ev.id}
                       className={className}
                       style={{
                         top: offsetPx(s, dayStart),
-                        height: Math.max(16, ((e - s) / HOUR) * PX_PER_HOUR - 2),
+                        height: heightPx,
                         left: `calc(${lane * width}% + 2px)`,
                         width: `calc(${width}% - 4px)`,
                         ...(tint
@@ -416,7 +520,9 @@ export function CalendarView({
                         isBlock
                           ? `${ev.title} · ${formatTime(new Date(ev.start).getTime())}–${formatTime(
                               new Date(ev.end).getTime(),
-                            )} (${formatDuration(minutes)})\nDrag to reschedule · click to edit${
+                            )} (${formatDuration(
+                              minutes,
+                            )})\nDrag to reschedule · drag an edge to change how long it takes · click to edit${
                               isLocked ? '\nHeld in place — unlock it from the todo' : ''
                             }`
                           : `${ev.title} · ${formatTime(
@@ -434,6 +540,15 @@ export function CalendarView({
                             }
                       }
                     >
+                      {showTopGrip && (
+                        <div
+                          className="cal-grip cal-grip--top"
+                          style={{ height: gripPx }}
+                          title="Drag to change the start time and the estimate"
+                          onPointerDown={(pe) => startResize(pe, ev, 'start')}
+                        />
+                      )}
+
                       <div className="cal-event-title">
                         {isLocked && <span title="Held in place">🔒 </span>}
                         {ev.title}
@@ -442,6 +557,15 @@ export function CalendarView({
                       <div className="cal-event-sub">
                         {formatTime(new Date(ev.start).getTime())} · {formatDuration(minutes)}
                       </div>
+
+                      {showGrips && (
+                        <div
+                          className="cal-grip cal-grip--bottom"
+                          style={{ height: gripPx }}
+                          title="Drag to change how long this takes"
+                          onPointerDown={(pe) => startResize(pe, ev, 'end')}
+                        />
+                      )}
                     </div>
                   );
                 })}

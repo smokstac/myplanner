@@ -66,8 +66,13 @@ looks like a missing dependency and is not.
 read-only — it belongs to the user.
 
 **`locked` vs `pinned` are different.** `CalendarEvent.locked` fixes one block
-(set by dragging) while the todo's remaining work is still planned around it.
-`Todo.pinned` freezes a todo's entire schedule and stops planning it.
+(set by dragging or resizing) while the todo's remaining work is still planned
+around it. `Todo.pinned` freezes a todo's entire schedule and stops planning it.
+
+**A resize applies a delta to the estimate, never overwrites it.** A todo split
+across several blocks must keep the time held by the others; overwriting would
+silently discard it. The invariant to preserve: after any resize, a todo's blocks
+still sum to its estimate. See `estimateAfterResize`.
 
 **Port 5173 is pinned** in `vite.config.ts`. Google OAuth authorised origins must
 match exactly; changing the port breaks sign-in.

@@ -11,6 +11,7 @@ import {
 
 import type { CalendarEvent, PlanResult, Settings, Todo } from '../types';
 import { makeTodo, newId } from '../lib/defaults';
+import { estimateAfterResize } from '../lib/resize';
 import { isFixedBlock, plan as runPlanner } from '../lib/scheduler';
 import * as storage from '../lib/storage';
 import { shouldBackgroundSync } from '../lib/syncPolicy';
@@ -40,6 +41,7 @@ interface AppContextValue {
   addManualEvent(patch: Partial<CalendarEvent>): void;
   deleteEvent(id: string): void;
   moveBlock(eventId: string, start: string, end: string): void;
+  resizeBlock(eventId: string, start: string, end: string): void;
   unlockBlock(eventId: string): void;
 
   updateSettings(patch: Partial<Settings>): void;
@@ -307,6 +309,43 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [bumpCalendar],
   );
 
+  /**
+   * Resize a block by dragging its edge.
+   *
+   * The block's length is the work it represents, so the todo's estimate moves
+   * by the same delta — applied, not overwritten, so a todo split across several
+   * blocks keeps the time held by the others. Locks for the same reason a move
+   * does: otherwise the next replan would undo it.
+   */
+  const resizeBlock = useCallback(
+    (eventId: string, start: string, end: string) => {
+      const target = events.find((e) => e.id === eventId);
+      if (!target?.todoId) return;
+
+      const todo = todos.find((t) => t.id === target.todoId);
+      if (!todo) return;
+
+      const minutesOf = (from: string, to: string) =>
+        Math.round((new Date(to).getTime() - new Date(from).getTime()) / MINUTE);
+
+      const before = minutesOf(target.start, target.end);
+      const after = minutesOf(start, end);
+
+      setEvents((prev) =>
+        prev.map((e) => (e.id === eventId ? { ...e, start, end, locked: true } : e)),
+      );
+      setTodos((prev) =>
+        prev.map((t) =>
+          t.id === todo.id
+            ? { ...t, estimateMinutes: estimateAfterResize(t.estimateMinutes, before, after) }
+            : t,
+        ),
+      );
+      bumpCalendar();
+    },
+    [events, todos, bumpCalendar],
+  );
+
   /** Hand a block back to the planner. */
   const unlockBlock = useCallback(
     (eventId: string) => {
@@ -524,6 +563,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     addManualEvent,
     deleteEvent: deleteEventLocal,
     moveBlock,
+    resizeBlock,
     unlockBlock,
     updateSettings,
     replaceAll,
