@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { plan } from './scheduler';
+import { plan, planAround } from './scheduler';
 import { DEFAULT_SETTINGS, makeTodo } from './defaults';
 import type { CalendarEvent, Settings, Todo } from '../types';
 
@@ -330,9 +330,9 @@ describe('plan', () => {
     expect(result.blocks[0].fixed).toBe(true);
   });
 
-  it('reports work it could not place inside the horizon', () => {
+  it('books work the horizon cannot hold beyond it, instead of dropping it', () => {
     // horizonDays: 1 means today plus one more day — Monday and Tuesday, so 16
-    // working hours against 24 hours of work.
+    // working hours against 24 hours of work. The last 8 hours must still land.
     const t = todo({ estimateMinutes: 8 * 60 * 3 });
     const result = plan({
       todos: [t],
@@ -341,9 +341,12 @@ describe('plan', () => {
       now: MONDAY_8AM,
     });
 
-    expect(result.blocks.reduce((n, b) => n + b.minutes, 0)).toBe(16 * 60);
-    expect(result.unplaced).toHaveLength(1);
-    expect(result.unplaced[0].remainingMinutes).toBe(8 * 60);
+    expect(result.blocks.reduce((n, b) => n + b.minutes, 0)).toBe(24 * 60);
+    expect(result.unplaced).toHaveLength(0);
+    expect(result.blocks.filter((b) => b.beyondHorizon).reduce((n, b) => n + b.minutes, 0)).toBe(
+      8 * 60,
+    );
+    expect(result.adjusted.map((a) => a.kind)).toEqual(['beyondHorizon']);
   });
 
   it('flags a task that fits but finishes after its deadline', () => {
@@ -394,5 +397,182 @@ describe('plan', () => {
     const second = plan({ todos, events, settings: NINE_TO_FIVE, now: MONDAY_8AM });
 
     expect(first.blocks).toEqual(second.blocks);
+  });
+});
+
+
+describe('always on the calendar', () => {
+  const SATURDAY_10AM = at(11, 10);
+  const SUNDAY_10AM = iso(12, 10);
+  const dayNum = (b: { start: string }) => new Date(b.start).getDate();
+  const total = (r: ReturnType<typeof plan>, id: string) =>
+    r.blocks.filter((b) => b.todoId === id).reduce((n, b) => n + b.minutes, 0);
+
+  /** No two blocks, and no block and busy event, may share a minute. */
+  function expectNoOverlaps(result: ReturnType<typeof plan>, events: CalendarEvent[] = []) {
+    const spans = [
+      ...result.blocks.map((b) => [new Date(b.start).getTime(), new Date(b.end).getTime()]),
+      ...events.filter((e) => e.busy).map((e) => [new Date(e.start).getTime(), new Date(e.end).getTime()]),
+    ].sort((a, b) => a[0] - b[0]);
+    for (let i = 1; i < spans.length; i++) expect(spans[i][0]).toBeGreaterThanOrEqual(spans[i - 1][1]);
+  }
+
+  it('meets a Sunday deadline from Saturday even though weekends are off', () => {
+    // The reported bug: it used to book Monday and then flag the task as late.
+    const t = todo({ estimateMinutes: 60, dueAt: SUNDAY_10AM });
+    const result = plan({ todos: [t], events: [], settings: NINE_TO_FIVE, now: SATURDAY_10AM });
+
+    expect(result.blocks).toHaveLength(1);
+    expect(dayNum(result.blocks[0])).toBe(11); // Saturday
+    expect(new Date(result.blocks[0].end).getTime()).toBeLessThanOrEqual(new Date(SUNDAY_10AM).getTime());
+    expect(result.atRisk).toHaveLength(0);
+    expect(result.adjusted).toMatchObject([{ todoId: t.id, kind: 'offHours', minutes: 60 }]);
+  });
+
+  it('prefers working hours, and only spills out of them for the part that needs it', () => {
+    // Monday 08:00, due Monday 12:00, four hours of work: the 09:00-12:00 working
+    // time first, then the hour before the day starts for the rest.
+    const t = todo({ estimateMinutes: 240, dueAt: iso(6, 12), minChunkMinutes: 30 });
+    const result = plan({ todos: [t], events: [], settings: NINE_TO_FIVE, now: MONDAY_8AM });
+
+    expect(total(result, t.id)).toBe(240);
+    expect(result.atRisk).toHaveLength(0);
+    expect(result.blocks.filter((b) => b.offHours).reduce((n, b) => n + b.minutes, 0)).toBe(60);
+  });
+
+  it('stays inside working hours when they are enough', () => {
+    const t = todo({ estimateMinutes: 120, dueAt: iso(8, 17) }); // due Wednesday
+    const result = plan({ todos: [t], events: [], settings: NINE_TO_FIVE, now: MONDAY_8AM });
+
+    expect(result.blocks.some((b) => b.offHours)).toBe(false);
+    expect(result.adjusted).toHaveLength(0);
+    expect(span(result.blocks[0])).toBe('09:00-11:00');
+  });
+
+  it('keeps the lunch gap out of overflow', () => {
+    const lunch: Settings = {
+      ...NINE_TO_FIVE,
+      week: { ...NINE_TO_FIVE.week, 1: { enabled: true, windows: [{ start: '09:00', end: '12:00' }, { start: '13:00', end: '17:00' }] } },
+    };
+    // 8h of work due Monday 14:00 cannot be met (even with 08:00-09:00), so it
+    // falls back to plain working hours — and must not have used 12:00-13:00.
+    const t = todo({ estimateMinutes: 480, dueAt: iso(6, 14) });
+    const result = plan({ todos: [t], events: [], settings: lunch, now: MONDAY_8AM });
+
+    for (const b of result.blocks) {
+      expect(new Date(b.start).getHours() === 12).toBe(false);
+    }
+  });
+
+  it('falls back to plain working hours, and flags it, when the deadline is impossible', () => {
+    const t = todo({ estimateMinutes: 8 * 60, dueAt: iso(6, 12) });
+    const result = plan({ todos: [t], events: [], settings: NINE_TO_FIVE, now: MONDAY_8AM });
+
+    expect(result.unplaced).toHaveLength(0);
+    expect(result.atRisk).toHaveLength(1);
+    expect(result.blocks.some((b) => b.offHours)).toBe(false);
+  });
+
+  it('keeps the old behaviour when overflow is switched off', () => {
+    const t = todo({ estimateMinutes: 60, dueAt: SUNDAY_10AM });
+    const result = plan({
+      todos: [t],
+      events: [],
+      settings: { ...NINE_TO_FIVE, overflowEnabled: false },
+      now: SATURDAY_10AM,
+    });
+
+    expect(dayNum(result.blocks[0])).toBe(13); // Monday
+    expect(result.atRisk).toHaveLength(1);
+  });
+
+  it('never overlaps a meeting when it uses overflow time', () => {
+    const events = [meeting({ start: iso(11, 10), end: iso(11, 14) })];
+    const t = todo({ estimateMinutes: 120, dueAt: SUNDAY_10AM });
+    const result = plan({ todos: [t], events, settings: NINE_TO_FIVE, now: SATURDAY_10AM });
+
+    expect(total(result, t.id)).toBe(120);
+    expect(result.atRisk).toHaveLength(0);
+    expectNoOverlaps(result, events);
+  });
+
+  it('books a todo with no due date, no matter how much is already planned', () => {
+    // An earlier deadline hogs the whole 14-day horizon; this one has no deadline
+    // and so sorts last. It must still land.
+    const hog = todo({ estimateMinutes: 60 * 8 * 10, dueAt: iso(7, 17) });
+    const plain = todo({ estimateMinutes: 60 });
+    const result = plan({ todos: [hog, plain], events: [], settings: NINE_TO_FIVE, now: MONDAY_8AM });
+
+    expect(total(result, plain.id)).toBe(60);
+    expect(result.unplaced).toHaveLength(0);
+    expectNoOverlaps(result);
+  });
+
+  it('splits an unsplittable task when no gap in the whole year is big enough', () => {
+    const t = todo({ estimateMinutes: 600, splittable: false }); // 10h; the day is 8h
+    const result = plan({ todos: [t], events: [], settings: NINE_TO_FIVE, now: MONDAY_8AM });
+
+    expect(total(result, t.id)).toBe(600);
+    expect(result.blocks.length).toBeGreaterThan(1);
+    expect(result.adjusted.map((a) => a.kind)).toContain('relaxed');
+    expect(result.unplaced).toHaveLength(0);
+  });
+
+  it('books a task whose "not before" date is past the horizon', () => {
+    const t = todo({ estimateMinutes: 60, earliestStartAt: iso(6, 9) });
+    const far = new Date(2025, 5, 2, 9).toISOString(); // June
+    const result = plan({
+      todos: [{ ...t, earliestStartAt: far }],
+      events: [],
+      settings: NINE_TO_FIVE,
+      now: MONDAY_8AM,
+    });
+
+    expect(result.blocks).toHaveLength(1);
+    expect(new Date(result.blocks[0].start).getTime()).toBeGreaterThanOrEqual(new Date(far).getTime());
+  });
+
+  it('books a task even when no working day is enabled', () => {
+    const allOff: Settings = {
+      ...NINE_TO_FIVE,
+      week: Object.fromEntries(
+        Object.entries(NINE_TO_FIVE.week).map(([k, v]) => [k, { ...v, enabled: false }]),
+      ) as Settings['week'],
+    };
+    const t = todo({ estimateMinutes: 60 });
+    const result = plan({ todos: [t], events: [], settings: allOff, now: MONDAY_8AM });
+
+    expect(result.blocks).toHaveLength(1);
+    expect(result.blocks[0].offHours).toBe(true);
+    expect(result.unplaced).toHaveLength(0);
+  });
+
+  it('keeps several deadline-driven todos from colliding in overflow time', () => {
+    const a = todo({ title: 'A', estimateMinutes: 240, dueAt: SUNDAY_10AM });
+    const b = todo({ title: 'B', estimateMinutes: 240, dueAt: SUNDAY_10AM });
+    const c = todo({ title: 'C', estimateMinutes: 120 });
+    const events = [meeting({ start: iso(11, 12), end: iso(11, 13) })];
+    const result = plan({ todos: [a, b, c], events, settings: NINE_TO_FIVE, now: SATURDAY_10AM });
+
+    expect(result.unplaced).toHaveLength(0);
+    expectNoOverlaps(result, events);
+  });
+});
+
+describe('planAround', () => {
+  it('books a new todo without disturbing, or colliding with, existing blocks', () => {
+    const existing = todo({ title: 'Existing', estimateMinutes: 120 });
+    const planned = plan({ todos: [existing], events: [], settings: NINE_TO_FIVE, now: MONDAY_8AM });
+    const events: CalendarEvent[] = planned.blocks.map((b, i) => ({
+      id: `blk_${i}`, source: 'local', calendarId: 'local', title: 'Existing', start: b.start, end: b.end,
+      allDay: false, busy: true, todoId: existing.id,
+    }));
+
+    const fresh = todo({ title: 'New', estimateMinutes: 60 });
+    const result = planAround(fresh, events, NINE_TO_FIVE, MONDAY_8AM);
+
+    expect(result.blocks).toHaveLength(1);
+    expect(result.blocks[0].todoId).toBe(fresh.id);
+    expect(span(result.blocks[0])).toBe('11:00-12:00'); // right after the existing block
   });
 });

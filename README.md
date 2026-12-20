@@ -39,6 +39,28 @@ The algorithm is a greedy earliest-fit over your free time:
    it can use, and every placement is carved out of the free set before the next
    todo is considered — so conflicts are impossible by construction.
 
+**A todo never stays off the calendar.** If its first-choice slot does not exist,
+the planner works down a ladder and stops at the first rung that books it all:
+
+1. Working hours, as early as possible.
+2. If that would miss the deadline: working hours first, then free time outside
+   them — evenings and days off, between the *Overflow work from/until* hours in
+   Settings — all before the deadline. Lunch gaps inside the working day are not
+   used. Switch this off with **Use evenings and days off when a deadline needs it**.
+3. Working hours beyond the planning horizon (**Plan ahead** is where the planner
+   *prefers* to book, not a wall).
+4. The same, relaxing the todo's own limits — blocks smaller than **Min block**,
+   or splitting a todo that was marked **Can be split** off.
+5. As a last resort, free time outside working hours.
+
+Whenever a todo lands anywhere but rung 1, a blue banner says so, so it is never
+silent. If even rung 2 cannot meet a deadline, the todo is booked in plain working
+hours as early as possible and flagged as finishing late. Only a calendar with no
+free time for a whole year leaves work in the *could not be placed* warning.
+
+With **Auto-plan** off, adding a todo books just that todo around everything
+already on the calendar and leaves the rest of the plan exactly as it was.
+
 Two consequences worth understanding:
 
 - **Chunks are as large as each gap allows.** A four-hour task facing a
@@ -112,8 +134,8 @@ also set the planning horizon, the snap granularity, how much lead time to leave
 before the first block, and who gets time first (earliest deadline, highest
 priority, or creation order).
 
-When the plan does not fit, a banner names exactly which todos could not be
-placed and how much time is missing — it never quietly drops work.
+The planner never quietly drops work: anything booked outside your usual limits is
+listed in a banner, and a deadline that cannot be met is flagged.
 
 ---
 
@@ -237,7 +259,7 @@ src/
   lib/
     time.ts                interval arithmetic, local wall-clock helpers
     scheduler.ts           the planner — pure, and where the real logic lives
-    scheduler.test.ts      23 tests covering the scheduling rules
+    scheduler.test.ts      36 tests covering the scheduling rules
     resize.ts              edge-drag geometry and the estimate delta
     resize.test.ts         16 tests covering snapping, clamping, and estimates
     syncPolicy.ts          when a background sync may run

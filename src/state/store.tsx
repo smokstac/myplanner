@@ -9,10 +9,10 @@ import {
   type ReactNode,
 } from 'react';
 
-import type { CalendarEvent, PlanResult, Settings, Todo, UiPrefs } from '../types';
+import type { CalendarEvent, PlanResult, ScheduledBlock, Settings, Todo, UiPrefs } from '../types';
 import { makeTodo, newId } from '../lib/defaults';
 import { estimateAfterResize } from '../lib/resize';
-import { isFixedBlock, plan as runPlanner } from '../lib/scheduler';
+import { isFixedBlock, plan as runPlanner, planAround } from '../lib/scheduler';
 import * as storage from '../lib/storage';
 import { shouldBackgroundSync } from '../lib/syncPolicy';
 import { addLocalDays, endOfLocalDay, MINUTE } from '../lib/time';
@@ -70,6 +70,34 @@ interface AppContextValue {
 
   toasts: Toast[];
   dismissToast(id: string): void;
+}
+
+/**
+ * Turn a planned block into a calendar event. A new block is never locked:
+ * locking is something the user does by moving or resizing it, not a default.
+ * `prior` lends its identity so an already-synced event moves instead of being
+ * deleted and recreated.
+ */
+function blockToEvent(
+  b: ScheduledBlock,
+  todo: Todo,
+  settings: Settings,
+  prior?: CalendarEvent,
+): CalendarEvent {
+  return {
+    id: prior?.id ?? newId('blk'),
+    source: prior?.source ?? 'local',
+    externalId: prior?.externalId,
+    calendarId: prior?.calendarId ?? todo.calendarId ?? settings.googleTargetCalendarId ?? 'primary',
+    title: todo.title,
+    start: b.start,
+    end: b.end,
+    allDay: false,
+    busy: true,
+    todoId: b.todoId,
+    chunkIndex: b.chunkIndex,
+    chunkCount: b.chunkCount,
+  };
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -188,25 +216,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       const rebuilt = result.blocks
         .filter((b) => !b.fixed)
-        .map<CalendarEvent>((b) => {
-          const todo = byId.get(b.todoId)!;
-          const prior = recyclable.get(b.todoId)?.shift();
-          return {
-            id: prior?.id ?? newId('blk'),
-            source: prior?.source ?? 'local',
-            externalId: prior?.externalId,
-            calendarId:
-              prior?.calendarId ?? todo.calendarId ?? settings.googleTargetCalendarId ?? 'primary',
-            title: todo.title,
-            start: b.start,
-            end: b.end,
-            allDay: false,
-            busy: true,
-            todoId: b.todoId,
-            chunkIndex: b.chunkIndex,
-            chunkCount: b.chunkCount,
-          };
-        });
+        .map<CalendarEvent>((b) =>
+          blockToEvent(b, byId.get(b.todoId)!, settings, recyclable.get(b.todoId)?.shift()),
+        );
 
       return [...keep, ...rebuilt];
     },
@@ -235,9 +247,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
     (patch: Partial<Todo>) => {
       const todo = makeTodo(settings, patch);
       setTodos((prev) => [...prev, todo]);
+
+      // A new todo always lands on the calendar. With auto-plan on, the next
+      // replan books it. With auto-plan off the user has asked us to leave the
+      // plan alone — so book just this todo around everything already there,
+      // and touch nothing else.
+      if (!autoPlan) {
+        setEvents((prev) => {
+          const placed = planAround(todo, prev, settings, Date.now());
+          return [...prev, ...placed.blocks.map((b) => blockToEvent(b, todo, settings))];
+        });
+      }
       return todo;
     },
-    [settings],
+    [settings, autoPlan],
   );
 
   const updateTodo = useCallback((id: string, patch: Partial<Todo>) => {

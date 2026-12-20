@@ -12,30 +12,52 @@ function PlanIssues() {
   const { planResult, todos } = useApp();
   const title = (id: string) => todos.find((t) => t.id === id)?.title ?? 'Unknown todo';
 
-  if (planResult.unplaced.length === 0 && planResult.atRisk.length === 0) return null;
+  const { unplaced, atRisk, adjusted } = planResult;
+  if (unplaced.length === 0 && atRisk.length === 0 && adjusted.length === 0) return null;
 
-  return (
-    <div className="banner banner--warn">
-      <span>⚠</span>
+  const notes = adjusted.length > 0 && (
+    <div className="banner banner--info">
+      <span>ℹ</span>
       <div>
-        <strong>The plan does not fully fit.</strong>
+        <strong>Booked outside your usual limits, so nothing is left off the calendar.</strong>
         <ul>
-          {planResult.unplaced.map((u) => (
-            <li key={u.todoId}>
-              <strong>{title(u.todoId)}</strong> — {formatDuration(u.remainingMinutes)} could not be
-              placed. {u.reason}
-            </li>
-          ))}
-          {planResult.atRisk.map((r) => (
-            <li key={r.todoId}>
-              <strong>{title(r.todoId)}</strong> finishes{' '}
-              {new Date(r.finishesAt).toLocaleString()}, after its {new Date(r.dueAt).toLocaleString()}{' '}
-              deadline.
+          {adjusted.map((a) => (
+            <li key={`${a.todoId}-${a.kind}`}>
+              <strong>{title(a.todoId)}</strong> — {formatDuration(a.minutes)}. {a.message}
             </li>
           ))}
         </ul>
       </div>
     </div>
+  );
+
+  if (unplaced.length === 0 && atRisk.length === 0) return notes || null;
+
+  return (
+    <>
+      {notes}
+      <div className="banner banner--warn">
+        <span>⚠</span>
+        <div>
+          <strong>The plan does not fully fit.</strong>
+          <ul>
+            {planResult.unplaced.map((u) => (
+              <li key={u.todoId}>
+                <strong>{title(u.todoId)}</strong> — {formatDuration(u.remainingMinutes)} could not
+                be placed. {u.reason}
+              </li>
+            ))}
+            {planResult.atRisk.map((r) => (
+              <li key={r.todoId}>
+                <strong>{title(r.todoId)}</strong> finishes{' '}
+                {new Date(r.finishesAt).toLocaleString()}, after its{' '}
+                {new Date(r.dueAt).toLocaleString()} deadline.
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </>
   );
 }
 

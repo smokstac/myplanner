@@ -56,6 +56,20 @@ also the only place scheduling decisions belong.
 subtracted from the free-interval set before the next todo is considered. Do not
 add overlap checks after the fact; keep the invariant in the allocation loop.
 
+**Every placement is carved out of every pool.** The planner draws on several pools
+of free time (working, off-hours, and each of those beyond the horizon). They are
+disjoint, and `fill()` subtracts each placement from all of them. A new pool must
+be added there too, or two todos can be booked into the same minute.
+
+**A todo is never left off the calendar.** `plan()` works down a ladder (see the
+header of `scheduler.ts`) and anything below rung 1 is reported in
+`PlanResult.adjusted`. Do not add a way for a todo to silently go unplaced, and do
+not place something outside its normal limits without reporting it.
+
+**New blocks are never locked.** `locked` is set only by the user moving or
+resizing a block (and only when it actually changed). Never set it when creating a
+block from a plan.
+
 **`events` is deliberately NOT a dependency of the auto-plan effect** in
 `store.tsx`. Replanning writes to `events`, so adding it creates an infinite
 loop. Changes that must trigger a replan call `bumpCalendar()` instead. This

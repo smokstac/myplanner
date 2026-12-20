@@ -34,6 +34,10 @@ export const DEFAULT_SETTINGS: Settings = {
   leadTimeMinutes: 15,
   sortStrategy: 'deadline',
   allDayEventsBlock: false,
+  // A deadline that working hours cannot meet should still be met, using evenings
+  // and days off, rather than being booked late and flagged.
+  overflowEnabled: true,
+  overflowWindow: { start: '08:00', end: '20:00' },
 
   defaultEstimateMinutes: 60,
   defaultMinChunkMinutes: 30,

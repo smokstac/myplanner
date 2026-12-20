@@ -172,6 +172,7 @@ export function SettingsPanel({ onClose }: { onClose(): void }) {
             <div className="grid-2">
               <div className="field">
                 <label htmlFor="st-horizon">Plan ahead (days)</label>
+                {/* Work that does not fit is still booked, just after this. */}
                 <input
                   id="st-horizon"
                   className="input"
@@ -195,6 +196,43 @@ export function SettingsPanel({ onClose }: { onClose(): void }) {
                 />
               </div>
             </div>
+
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={settings.overflowEnabled}
+                onChange={(e) => set('overflowEnabled', e.target.checked)}
+              />
+              Use evenings and days off when a deadline needs it
+            </label>
+            {settings.overflowEnabled && (
+              <div className="grid-2">
+                <div className="field">
+                  <label htmlFor="st-ov-start">Overflow work from</label>
+                  <input
+                    id="st-ov-start"
+                    className="input"
+                    type="time"
+                    value={settings.overflowWindow.start}
+                    onChange={(e) =>
+                      set('overflowWindow', { ...settings.overflowWindow, start: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="st-ov-end">Overflow work until</label>
+                  <input
+                    id="st-ov-end"
+                    className="input"
+                    type="time"
+                    value={settings.overflowWindow.end}
+                    onChange={(e) =>
+                      set('overflowWindow', { ...settings.overflowWindow, end: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+            )}
 
             <label className="checkbox">
               <input

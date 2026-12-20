@@ -97,6 +97,12 @@ export interface ScheduledBlock {
   chunkCount: number;
   /** True when this block ends after the todo's dueAt. */
   pastDue: boolean;
+  /** Placed outside working hours, because that was the only way to meet the deadline. */
+  offHours?: boolean;
+  /** Placed by relaxing the todo's own block limits (min block / "can be split"). */
+  relaxed?: boolean;
+  /** Placed after the planning horizon, because nothing fit inside it. */
+  beyondHorizon?: boolean;
   /**
    * This block already exists and was held in place (locked or pinned) rather
    * than freshly placed. Callers use it to avoid recreating the event.
@@ -146,6 +152,13 @@ export interface Settings {
   sortStrategy: SortStrategy;
   /** All-day events block the whole day when true. */
   allDayEventsBlock: boolean;
+  /**
+   * When working hours cannot meet a deadline, allow booking the todo into free
+   * time outside them (evenings, days off) so it still finishes on time.
+   */
+  overflowEnabled: boolean;
+  /** The hours of the day that overflow work may use, on any day of the week. */
+  overflowWindow: DayWindow;
 
   // defaults applied to newly created todos
   defaultEstimateMinutes: number;
@@ -165,10 +178,19 @@ export interface Settings {
   backgroundSyncPush: boolean;
 }
 
+/** Why a todo was placed somewhere other than plain working hours inside the horizon. */
+export type AdjustmentKind = 'offHours' | 'relaxed' | 'beyondHorizon';
+
 export interface PlanResult {
   blocks: ScheduledBlock[];
-  /** Todos the planner could not fully place inside the horizon. */
+  /**
+   * Todos the planner could not place at all — not even beyond the horizon or
+   * outside working hours. In practice only a calendar with no free time for
+   * a whole year.
+   */
   unplaced: Array<{ todoId: string; remainingMinutes: number; reason: string }>;
+  /** Todos that were placed, but not the way their settings would normally allow. */
+  adjusted: Array<{ todoId: string; kind: AdjustmentKind; minutes: number; message: string }>;
   /** Todos fully placed but finishing after their deadline. */
   atRisk: Array<{ todoId: string; finishesAt: string; dueAt: string }>;
   /** Window the plan covers. */

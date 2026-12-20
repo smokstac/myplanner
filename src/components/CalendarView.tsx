@@ -294,11 +294,13 @@ export function CalendarView({
         window.removeEventListener('pointercancel', onUp);
         setDrag(null);
 
-        if (moved) {
-          moveBlock(ev.id, new Date(latest.start).toISOString(), new Date(latest.end).toISOString());
-        } else {
+        if (!moved) {
           onOpenTodo(ev.todoId!);
+        } else if (latest.start !== originStart) {
+          moveBlock(ev.id, new Date(latest.start).toISOString(), new Date(latest.end).toISOString());
         }
+        // Otherwise the pointer wandered a few pixels and came back to the same
+        // slot. Nothing changed, so nothing gets locked.
       };
 
       window.addEventListener('pointermove', onMove);

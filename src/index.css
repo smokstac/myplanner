@@ -642,6 +642,11 @@ textarea {
   color: var(--text);
 }
 
+.banner--info {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--text);
+}
+
 .banner--error {
   background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
